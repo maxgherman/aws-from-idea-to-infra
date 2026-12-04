@@ -76,13 +76,6 @@ export class Stack extends cdk.Stack {
         abortIncompleteMultipartUploadAfter: cdk.Duration.days(1),
         noncurrentVersionExpiration: cdk.Duration.days(30),
       }],
-      cors: [{
-        allowedOrigins: ['https://*.cloudfront.net'],
-        allowedMethods: [s3.HttpMethods.POST],
-        allowedHeaders: ['content-type'],
-        exposedHeaders: ['etag'],
-        maxAge: 300,
-      }],
     });
 
     const distribution = new cloudfront.Distribution(this, 'SiteDistribution', {
@@ -96,6 +89,14 @@ export class Stack extends cdk.Stack {
       errorResponses: [
         { httpStatus: 404, responseHttpStatus: 200, responsePagePath: '/index.html' },
       ],
+    });
+    const previewOrigin = `https://${distribution.domainName}`;
+    assetBucket.addCorsRule({
+      allowedOrigins: [previewOrigin],
+      allowedMethods: [s3.HttpMethods.POST],
+      allowedHeaders: ['content-type'],
+      exposedHeaders: ['etag'],
+      maxAge: 300,
     });
 
     new s3deploy.BucketDeployment(this, 'DeploySite', {
@@ -135,11 +136,13 @@ export class Stack extends cdk.Stack {
 
     const deadLetterQueue = new sqs.Queue(this, 'AssetsDeadLetterQueue', {
       encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
       retentionPeriod: cdk.Duration.days(14),
     });
 
     const assetsQueue = new sqs.Queue(this, 'AssetsQueue', {
       encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
       visibilityTimeout: cdk.Duration.seconds(60),
       deadLetterQueue: {
         queue: deadLetterQueue,
@@ -152,6 +155,7 @@ export class Stack extends cdk.Stack {
       'LifecycleDeliveryDeadLetterQueue',
       {
         encryption: sqs.QueueEncryption.SQS_MANAGED,
+        enforceSSL: true,
         retentionPeriod: cdk.Duration.days(14),
       },
     );
@@ -200,6 +204,7 @@ export class Stack extends cdk.Stack {
     const notificationTopic = new sns.Topic(this, 'AssetNotificationTopic', {
       displayName: 'Asset lifecycle notifications',
       masterKey: notificationKey,
+      enforceSSL: true,
     });
     const notificationRule = new events.Rule(this, 'AssetNotificationRule', {
       eventBus: lifecycleBus,
@@ -215,6 +220,7 @@ export class Stack extends cdk.Stack {
       'NotificationRuleDeliveryDeadLetterQueue',
       {
         encryption: sqs.QueueEncryption.SQS_MANAGED,
+        enforceSSL: true,
         retentionPeriod: cdk.Duration.days(14),
       },
     );
@@ -226,6 +232,7 @@ export class Stack extends cdk.Stack {
 
     const integrationQueue = new sqs.Queue(this, 'AssetNotificationIntegrationQueue', {
       encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
       retentionPeriod: cdk.Duration.days(4),
     });
     const integrationDeliveryDeadLetterQueue = new sqs.Queue(
@@ -233,6 +240,7 @@ export class Stack extends cdk.Stack {
       'IntegrationSubscriptionDeadLetterQueue',
       {
         encryption: sqs.QueueEncryption.SQS_MANAGED,
+        enforceSSL: true,
         retentionPeriod: cdk.Duration.days(14),
       },
     );
@@ -252,6 +260,7 @@ export class Stack extends cdk.Stack {
         'EmailSubscriptionDeadLetterQueue',
         {
           encryption: sqs.QueueEncryption.SQS_MANAGED,
+          enforceSSL: true,
           retentionPeriod: cdk.Duration.days(14),
         },
       );
@@ -279,7 +288,6 @@ export class Stack extends cdk.Stack {
       code: lambda.Code.fromAsset('lambda/hello'),
       timeout: cdk.Duration.seconds(5),
       memorySize: 256,
-      environment: { PR_NUMBER: pr },
     });
 
     const createUpload = new lambdaNodejs.NodejsFunction(this, 'CreateUploadFunction', {
@@ -368,8 +376,14 @@ export class Stack extends cdk.Stack {
       environment: { ASSETS_TABLE_NAME: assets.tableName },
     });
 
-    assetBucket.grantPut(createUpload);
-    assets.grantReadWriteData(createUpload);
+    createUpload.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['s3:PutObject'],
+      resources: [assetBucket.arnForObjects('uploads/originals/*')],
+    }));
+    createUpload.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['dynamodb:PutItem'],
+      resources: [assets.tableArn],
+    }));
     assets.grantReadData(getAsset);
     assets.grantReadData(createDelivery);
     createDelivery.addToRolePolicy(new iam.PolicyStatement({
@@ -414,7 +428,10 @@ export class Stack extends cdk.Stack {
     }));
     rejectAsset.addToRolePolicy(new iam.PolicyStatement({
       actions: ['s3:DeleteObject'],
-      resources: [assetBucket.arnForObjects('uploads/originals/*')],
+      resources: [
+        assetBucket.arnForObjects('uploads/originals/*'),
+        assetBucket.arnForObjects('processed/assets/*'),
+      ],
     }));
     recordFailure.addToRolePolicy(new iam.PolicyStatement({
       actions: ['dynamodb:UpdateItem'],
@@ -584,7 +601,6 @@ export class Stack extends cdk.Stack {
       { prefix: 'uploads/originals/' },
     );
 
-    const previewOrigin = `https://${distribution.domainName}`;
     const api = new apigw.RestApi(this, 'PreviewRestApi', {
       endpointTypes: [apigw.EndpointType.REGIONAL],
       defaultCorsPreflightOptions: {
@@ -655,12 +671,14 @@ export class Stack extends cdk.Stack {
       notificationEmail: notificationEmail ? String(notificationEmail) : undefined,
     });
 
-    cdk.Tags.of(this).add('managed-by', 'cdk');
-    cdk.Tags.of(this).add('preview', String(isPreview));
-    cdk.Tags.of(this).add('pr', pr);
-    if (repo) cdk.Tags.of(this).add('repo', String(repo));
-    if (sha) cdk.Tags.of(this).add('sha', String(sha));
-    if (run) cdk.Tags.of(this).add('run-id', String(run));
+    for (const target of [this, edge]) {
+      cdk.Tags.of(target).add('managed-by', 'cdk');
+      cdk.Tags.of(target).add('preview', String(isPreview));
+      cdk.Tags.of(target).add('pr', pr);
+      if (repo) cdk.Tags.of(target).add('repo', String(repo));
+      if (sha) cdk.Tags.of(target).add('sha', String(sha));
+      if (run) cdk.Tags.of(target).add('run-id', String(run));
+    }
     cdk.Tags.of(siteBucket).add('resource', 'preview-site-bucket');
     cdk.Tags.of(assetBucket).add('resource', 'asset-bucket');
     cdk.Tags.of(assets).add('resource', 'asset-metadata');

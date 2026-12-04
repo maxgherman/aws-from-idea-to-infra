@@ -25,6 +25,8 @@ export const handler = async (event: any) => {
 
 export const parseAssetRecords = (body: string): AssetWorkflowInput[] => {
   const event = JSON.parse(body);
+  if (event?.Event === 's3:TestEvent') return [];
+
   const records = event.Records ?? [];
   if (!Array.isArray(records) || records.length === 0) {
     throw new Error('S3 notification contains no records');

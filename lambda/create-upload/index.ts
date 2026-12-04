@@ -16,12 +16,16 @@ export const handler = async (event: any) => {
   const ownerId = event?.requestContext?.authorizer?.claims?.sub;
   if (!ownerId) return reply(401, { error: 'Authentication is required' });
 
-  let request: { contentType?: string };
+  let parsed: unknown;
   try {
-    request = JSON.parse(event.body ?? '{}');
+    parsed = JSON.parse(event.body ?? '{}');
   } catch {
     return reply(400, { error: 'Invalid JSON body' });
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return reply(400, { error: 'Request body must be a JSON object' });
+  }
+  const request = parsed as { contentType?: string };
 
   const contentType = request.contentType ?? '';
   const extension = acceptedTypes.get(contentType);

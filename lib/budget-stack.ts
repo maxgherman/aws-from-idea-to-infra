@@ -7,7 +7,10 @@ export class BudgetStack extends cdk.Stack {
     super(scope, id, props);
 
     const amountRaw = this.node.tryGetContext('budgetAmount');
-    const amount = amountRaw ? Number(amountRaw) : 10;
+    const amount = amountRaw !== undefined && amountRaw !== '' ? Number(amountRaw) : 10;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('Provide a positive numeric -c budgetAmount=10');
+    }
     const email = this.node.tryGetContext('budgetEmail');
     if (!email) {
       throw new Error('Provide -c budgetEmail=you@example.com');
@@ -43,4 +46,3 @@ export class BudgetStack extends cdk.Stack {
     });
   }
 }
-

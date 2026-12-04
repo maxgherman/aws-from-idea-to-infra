@@ -12,7 +12,7 @@ jobs:
   destroy:
     concurrency:
       group: pr-preview-private-assets-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     if: ${{ !github.event.pull_request.head.repo.fork && vars.AWS_ROLE_ARN != '' && vars.AWS_REGION != '' && github.event.pull_request.user.login == vars.AWS_ACTOR }}
     environment: aws-teardown
     runs-on: ubuntu-latest

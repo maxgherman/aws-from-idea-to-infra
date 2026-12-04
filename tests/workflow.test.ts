@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
+import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { AuthStack } from '../lib/auth-stack';
 import { Stack as PreviewStack } from '../lib/stack';
 import { hasExpectedSignature, validateWorkflowInput } from '../lambda/validate-asset/index';
 import { parseAssetRecords } from '../lambda/workflow-starter/index';
+import { handler as rejectAsset } from '../lambda/reject-asset/index';
+import { handler as recordFailure } from '../lambda/record-failure/index';
 
 const assetId = '307d0b55-05d1-4c0f-a0fb-4c3e1083e3df';
 const sourceKey = `uploads/originals/${assetId}.png`;
@@ -17,11 +21,54 @@ test('parses an S3 notification into deterministic workflow input', () => {
   assert.deepEqual(parseAssetRecords(body), [{ assetId, sourceKey }]);
 });
 
+test('ignores S3 bucket notification test events', () => {
+  const body = JSON.stringify({
+    Service: 'Amazon S3',
+    Event: 's3:TestEvent',
+    Time: '2026-01-01T00:00:00.000Z',
+    Bucket: 'example-bucket',
+  });
+  assert.deepEqual(parseAssetRecords(body), []);
+});
+
 test('rejects a notification outside the upload prefix', () => {
   const body = JSON.stringify({
     Records: [{ s3: { object: { key: `processed/assets/${assetId}.png` } } }],
   });
   assert.throws(() => parseAssetRecords(body), /Unexpected object key/);
+});
+
+test('reject-asset deletes both original and processed objects when present', async (t) => {
+  process.env.ASSET_BUCKET_NAME = 'test-assets-bucket';
+  process.env.ASSETS_TABLE_NAME = 'test-assets';
+  const deletedKeys: string[] = [];
+  t.mock.method(S3Client.prototype, 'send', async (cmd: unknown) => {
+    if (cmd instanceof DeleteObjectCommand && cmd.input.Key) {
+      deletedKeys.push(cmd.input.Key);
+    }
+    return {};
+  });
+  t.mock.method(DynamoDBDocumentClient.prototype, 'send', async () => ({}));
+
+  await rejectAsset({
+    assetId,
+    sourceKey,
+    outputKey: `processed/assets/${assetId}.png`,
+    reason: 'Unsupported image',
+  });
+  assert.deepEqual(deletedKeys, [sourceKey, `processed/assets/${assetId}.png`]);
+});
+
+test('record-failure succeeds when the asset metadata item does not exist', async (t) => {
+  process.env.ASSETS_TABLE_NAME = 'test-assets';
+  t.mock.method(DynamoDBDocumentClient.prototype, 'send', async () => {
+    const error = new Error('Conditional check failed');
+    error.name = 'ConditionalCheckFailedException';
+    throw error;
+  });
+
+  const input = { assetId, failure: { Error: 'Error' } };
+  assert.deepEqual(await recordFailure(input), input);
 });
 
 test('validates workflow identity and image signatures', () => {
@@ -74,6 +121,11 @@ test('provisions a Standard workflow and an SQS starter', () => {
     BatchSize: 5,
     FunctionResponseTypes: ['ReportBatchItemFailures'],
   });
+  const rejectPolicies = Object.values(preview.findResources('AWS::IAM::Policy')).filter((p: any) =>
+    JSON.stringify(p.Properties.Roles).includes('RejectAssetFunction'),
+  );
+  assert.match(JSON.stringify(rejectPolicies), /uploads\/originals\/\*/);
+  assert.match(JSON.stringify(rejectPolicies), /processed\/assets\/\*/);
 });
 
 test('publishes versioned lifecycle events to an audited custom bus', () => {
