@@ -14,7 +14,7 @@ jobs:
   booking:
     concurrency:
       group: pr-preview-booking-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     if: ${{ !github.event.pull_request.head.repo.fork && vars.AWS_ROLE_ARN != '' && vars.AWS_REGION != '' && github.event.pull_request.user.login == vars.AWS_ACTOR }}
     environment: aws-preview
     runs-on: ubuntu-latest
@@ -40,6 +40,9 @@ jobs:
 
       - name: Install deps
         run: npm ci
+
+      - name: Test booking ECR stack
+        run: npm run build && node --test dist/tests/booking-ecr.test.js
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
@@ -101,7 +104,7 @@ jobs:
               owner, repo, issue_number, per_page: 100,
             });
             const existing = comments.find((c) =>
-              c.user?.type === 'Bot' && typeof c.body === 'string' && c.body.includes(marker),
+              typeof c.body === 'string' && c.body.includes(marker),
             );
             if (existing) {
               await github.rest.issues.updateComment({

@@ -1,25 +1,53 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { health } from './routes/health';
 import { slots } from './routes/slots';
 
-const PORT = Number(process.env.PORT ?? 3000);
-
-const server = createServer((req, res) => {
-  const url = req.url ?? '/';
+export function handleRequest(req: IncomingMessage, res: ServerResponse): void {
   const method = req.method ?? 'GET';
+  let pathname = '/';
+  try {
+    pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+  } catch {
+    const body = JSON.stringify({ error: 'Bad request' });
+    res.writeHead(400, {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(body),
+    });
+    res.end(body);
+    return;
+  }
 
-  if (method === 'GET' && url === '/health') {
+  if (method === 'GET' && pathname === '/health') {
     return health(req, res);
   }
 
-  if (method === 'GET' && url === '/slots') {
+  if (method === 'GET' && pathname === '/slots') {
     return slots(req, res);
   }
 
-  res.writeHead(404, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ error: 'Not found' }));
-});
+  const body = JSON.stringify({ error: 'Not found' });
+  res.writeHead(404, {
+    'Content-Type': 'application/json',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
 
-server.listen(PORT, () => {
-  console.log(`booking service listening on port ${PORT}`);
-});
+if (require.main === module) {
+  const rawPort = process.env.PORT ?? '3000';
+  const port = Number(rawPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid PORT: ${rawPort}`);
+  }
+
+  const server = createServer(handleRequest);
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+
+  server.listen(port, () => {
+    console.log(`booking service listening on port ${port}`);
+  });
+}

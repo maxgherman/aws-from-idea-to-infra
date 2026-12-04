@@ -4,7 +4,7 @@ import { BookingEcrStack } from '../lib/booking-ecr-stack';
 
 const app = new cdk.App();
 const pr = app.node.tryGetContext('pr');
-const id = pr ? `BookingEcr-PR${pr}` : 'BookingEcr';
+const id = pr && pr !== 'production' ? `BookingEcr-PR${pr}` : 'BookingEcr';
 
 const account = process.env.CDK_DEFAULT_ACCOUNT;
 const region = process.env.CDK_DEFAULT_REGION;

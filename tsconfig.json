@@ -11,6 +11,5 @@
     "moduleResolution": "node",
     "types": ["node"]
   },
-  "exclude": ["cdk.out", "dist", "node_modules"]
+  "exclude": ["booking", "cdk.out", "dist", "node_modules"]
 }
-
