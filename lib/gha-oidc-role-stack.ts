@@ -15,16 +15,17 @@ export class GithubOidcRoleStack extends cdk.Stack {
     });
 
     // Minimal working trust: restrict to your repo + environment token form.
-    const owner = this.node.tryGetContext('owner') ?? 'OWNER';
-    const repo  = this.node.tryGetContext('repo')  ?? 'REPO';
+    const owner = String(this.node.tryGetContext('owner') ?? '').trim();
+    const repo = String(this.node.tryGetContext('repo') ?? '').trim();
+    if (!owner || !repo) {
+      throw new Error('Provide -c owner=YOUR_OWNER -c repo=YOUR_REPO');
+    }
     const envName = String(this.node.tryGetContext('env') ?? 'aws-preview');
     const teardownEnv = String(this.node.tryGetContext('teardownEnv') ?? 'aws-teardown');
 
     const ghPrincipal = new iam.WebIdentityPrincipal(provider.openIdConnectProviderArn, {
       StringEquals: {
         'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
-      },
-      StringLike: {
         'token.actions.githubusercontent.com:sub': [
           `repo:${owner}/${repo}:environment:${envName}`,
           `repo:${owner}/${repo}:environment:${teardownEnv}`,

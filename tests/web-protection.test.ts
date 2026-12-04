@@ -45,6 +45,17 @@ for (const region of ['us-east-1', 'ap-southeast-2']) {
     });
     const distribution: any = Object.values(template.findResources('AWS::CloudFront::Distribution'))[0];
     assert.ok(!distribution.Properties.DistributionConfig.CustomErrorResponses?.some((r: any) => r.ErrorCode === 403 && r.ResponseCode === 200));
+    const assetBuckets = Object.values(template.findResources('AWS::S3::Bucket')).filter((b: any) =>
+      b.Properties.CorsConfiguration,
+    );
+    assert.equal(assetBuckets.length, 1);
+    assert.doesNotMatch(JSON.stringify((assetBuckets[0] as any).Properties.CorsConfiguration), /\*\.cloudfront\.net/);
+    const uploadPolicies = Object.values(template.findResources('AWS::IAM::Policy')).filter((p: any) =>
+      JSON.stringify(p.Properties.Roles).includes('CreateUploadFunction'),
+    );
+    assert.match(JSON.stringify(uploadPolicies), /uploads\/originals\/\*/);
+    assert.match(JSON.stringify(uploadPolicies), /dynamodb:PutItem/);
+    assert.doesNotMatch(JSON.stringify(uploadPolicies), /dynamodb:DeleteItem/);
     for (const [policy, scope] of [[template, 'REGIONAL'], [edge, 'CLOUDFRONT']] as const) {
       const acl: any = Object.values(policy.findResources('AWS::WAFv2::WebACL'))[0];
       assert.equal(acl.Properties.Scope, scope);
@@ -72,6 +83,8 @@ for (const region of ['us-east-1', 'ap-southeast-2']) {
       assert.equal(log.Properties.RetentionInDays, 7);
       assert.equal(log.DeletionPolicy, 'Delete');
     }
+    const edgeLog: any = Object.values(edge.findResources('AWS::Logs::LogGroup'))[0];
+    assert.ok(edgeLog.Properties.Tags?.some((t: any) => t.Key === 'pr' && t.Value === '123'));
     // Cross-region synthesis exercises the export writer/reader dependency graph.
     const assembly = app.synth();
     assert.ok(assembly.getStackArtifact(stack.artifactId).dependencies
@@ -95,9 +108,11 @@ test('REST claims preserve ownership checks and CORS without falling back to HTT
   assert.equal(deniedDelivery.statusCode, 404);
   assert.equal(deniedDelivery.headers['access-control-allow-origin'], process.env.ALLOWED_ORIGIN);
   assert.equal((await createUpload({ ...request('owner-1'), body: '{' })).statusCode, 400);
+  assert.equal((await createUpload({ ...request('owner-1'), body: 'null' })).statusCode, 400);
+  assert.equal((await createUpload({ ...request('owner-1'), body: '[]' })).statusCode, 400);
   for (const handler of [getAsset, createUpload, createDelivery]) {
     const response = await handler({ pathParameters: { assetId: 'asset-1' },
       requestContext: { authorizer: { jwt: { claims: { sub: 'owner-1' } } } } });
-    assert.ok(response.statusCode >= 400);
+    assert.equal(response.statusCode, 401);
   }
 });

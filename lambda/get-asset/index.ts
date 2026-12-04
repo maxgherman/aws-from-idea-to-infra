@@ -6,7 +6,8 @@ const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 export const handler = async (event: any) => {
   const assetId = event?.pathParameters?.assetId;
   const ownerId = event?.requestContext?.authorizer?.claims?.sub;
-  if (!assetId || !ownerId) return reply(400, { error: 'assetId is required' });
+  if (!ownerId) return reply(401, { error: 'Authentication is required' });
+  if (!assetId) return reply(400, { error: 'assetId is required' });
 
   const { Item: asset } = await db.send(new GetCommand({
     TableName: requiredEnv('ASSETS_TABLE_NAME'),

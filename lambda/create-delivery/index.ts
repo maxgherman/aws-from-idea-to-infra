@@ -23,6 +23,7 @@ export const handler = async (event: any) => {
   }));
 
   const decision = decideDelivery(asset, ownerId, assetId);
+  console.info('Asset delivery decision', { assetId, decision: decision.status });
   if (decision.status === 'not-found') {
     return reply(404, { error: 'Asset not found' });
   }
