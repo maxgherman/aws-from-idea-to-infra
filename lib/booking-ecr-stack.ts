@@ -17,9 +17,11 @@ export class BookingEcrStack extends cdk.Stack {
     const run = this.node.tryGetContext('run');
     const isPreview = pr !== 'production';
     const cleanupPolicy = isPreview ? cdk.RemovalPolicy.DESTROY : cdk.RemovalPolicy.RETAIN;
+    const sanitizedPr = pr.toLowerCase().replace(/[^a-z0-9._-]/g, '-').replace(/^-+|-+$/g, '') || 'local';
+    const repositoryName = isPreview ? `booking-pr-${sanitizedPr}` : 'booking';
 
     this.repository = new ecr.Repository(this, 'BookingRepository', {
-      repositoryName: `booking-pr-${pr}`,
+      repositoryName,
       imageTagMutability: ecr.TagMutability.IMMUTABLE,
       imageScanOnPush: true,
       emptyOnDelete: isPreview,
