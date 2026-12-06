@@ -79,7 +79,7 @@ jobs:
         with:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          role-session-name: pr-${{ github.event.pull_request.number }}-ecr-destroy
+          role-session-name: pr-${{ github.event.pull_request.number }}-booking-destroy
           audience: sts.amazonaws.com
 
       - name: Resolve CDK env
@@ -89,14 +89,14 @@ jobs:
           echo "CDK_DEFAULT_ACCOUNT=$ACCOUNT_ID" >> $GITHUB_ENV
           echo "CDK_DEFAULT_REGION=${{ vars.AWS_REGION }}" >> $GITHUB_ENV
 
-      - name: Destroy ECR stack
+      - name: Destroy booking stacks
         run: |
-          npx cdk destroy \
+          npx cdk destroy --all \
             -c pr=${PR_NUMBER} \
             -c acct=${ACCOUNT_ID} \
             -c reg=${{ vars.AWS_REGION }} \
             -c repo=${GITHUB_REPOSITORY} \
             -c sha=${GITHUB_SHA} \
             -c run=${GITHUB_RUN_ID} \
-            --app "npx ts-node bin/booking-ecr.ts" \
+            --app "npx ts-node bin/booking.ts" \
             -f
