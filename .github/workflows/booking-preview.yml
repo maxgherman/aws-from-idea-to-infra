@@ -42,7 +42,7 @@ jobs:
         run: npm ci
 
       - name: Test booking stacks
-        run: npm run build && node --test dist/tests/booking-ecr.test.js dist/tests/booking-network.test.js
+        run: npm run build && node --test dist/tests/booking-ecr.test.js dist/tests/booking-network.test.js dist/tests/booking-service.test.js
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
@@ -59,9 +59,9 @@ jobs:
           echo "CDK_DEFAULT_ACCOUNT=$ACCOUNT_ID" >> $GITHUB_ENV
           echo "CDK_DEFAULT_REGION=${{ vars.AWS_REGION }}" >> $GITHUB_ENV
 
-      - name: Deploy booking stacks
+      - name: Deploy booking base stacks
         run: |
-          npx cdk deploy --all \
+          npx cdk deploy "BookingEcr-PR${PR_NUMBER}" "BookingNetwork-PR${PR_NUMBER}" \
             -c pr=${PR_NUMBER} \
             -c acct=${ACCOUNT_ID} \
             -c reg=${{ vars.AWS_REGION }} \
@@ -70,14 +70,14 @@ jobs:
             -c run=${GITHUB_RUN_ID} \
             --app "npx ts-node bin/booking.ts" \
             --require-approval never \
-            --outputs-file booking-outputs.json
+            --outputs-file booking-base-outputs.json
 
-      - name: Read booking stack outputs
+      - name: Read booking base stack outputs
         run: |
           ECR_STACK="BookingEcr-PR${PR_NUMBER}"
           NETWORK_STACK="BookingNetwork-PR${PR_NUMBER}"
-          REPO_URI=$(jq -r --arg stack "$ECR_STACK" '.[$stack].RepositoryUri' booking-outputs.json)
-          VPC_ID=$(jq -r --arg stack "$NETWORK_STACK" '.[$stack].VpcId' booking-outputs.json)
+          REPO_URI=$(jq -r --arg stack "$ECR_STACK" '.[$stack].RepositoryUri' booking-base-outputs.json)
+          VPC_ID=$(jq -r --arg stack "$NETWORK_STACK" '.[$stack].VpcId' booking-base-outputs.json)
           test -n "$REPO_URI" && test "$REPO_URI" != "null"
           test -n "$VPC_ID" && test "$VPC_ID" != "null"
           echo "REPO_URI=$REPO_URI" >> $GITHUB_ENV
@@ -91,12 +91,43 @@ jobs:
           docker build -t "$REPO_URI:$GITHUB_SHA" ./booking
           docker push "$REPO_URI:$GITHUB_SHA"
 
+      - name: Deploy booking service stack
+        run: |
+          npx cdk deploy "BookingService-PR${PR_NUMBER}" \
+            -c pr=${PR_NUMBER} \
+            -c acct=${ACCOUNT_ID} \
+            -c reg=${{ vars.AWS_REGION }} \
+            -c repo=${GITHUB_REPOSITORY} \
+            -c sha=${GITHUB_SHA} \
+            -c imageTag=${GITHUB_SHA} \
+            -c run=${GITHUB_RUN_ID} \
+            --app "npx ts-node bin/booking.ts" \
+            --require-approval never \
+            --outputs-file booking-service-outputs.json
+
+      - name: Read booking service stack outputs
+        run: |
+          SERVICE_STACK="BookingService-PR${PR_NUMBER}"
+          CLUSTER_NAME=$(jq -r --arg stack "$SERVICE_STACK" '.[$stack].ClusterName' booking-service-outputs.json)
+          SERVICE_NAME=$(jq -r --arg stack "$SERVICE_STACK" '.[$stack].ServiceName' booking-service-outputs.json)
+          LOG_GROUP_NAME=$(jq -r --arg stack "$SERVICE_STACK" '.[$stack].LogGroupName' booking-service-outputs.json)
+          test -n "$CLUSTER_NAME" && test "$CLUSTER_NAME" != "null"
+          test -n "$SERVICE_NAME" && test "$SERVICE_NAME" != "null"
+          test -n "$LOG_GROUP_NAME" && test "$LOG_GROUP_NAME" != "null"
+          echo "CLUSTER_NAME=$CLUSTER_NAME" >> $GITHUB_ENV
+          echo "SERVICE_NAME=$SERVICE_NAME" >> $GITHUB_ENV
+          echo "LOG_GROUP_NAME=$LOG_GROUP_NAME" >> $GITHUB_ENV
+
       - name: Comment booking preview outputs
         uses: actions/github-script@v7
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO_URI: ${{ env.REPO_URI }}
           VPC_ID: ${{ env.VPC_ID }}
+          CLUSTER_NAME: ${{ env.CLUSTER_NAME }}
+          SERVICE_NAME: ${{ env.SERVICE_NAME }}
+          LOG_GROUP_NAME: ${{ env.LOG_GROUP_NAME }}
+          IMAGE_TAG: ${{ github.sha }}
         with:
           github-token: ${{ secrets.PR_COMMENT_TOKEN || github.token }}
           script: |
@@ -107,7 +138,11 @@ jobs:
             const body = [
               marker,
               `Booking ECR: ${process.env.REPO_URI}`,
+              `Booking Image Tag: ${process.env.IMAGE_TAG}`,
               `Booking VPC: ${process.env.VPC_ID}`,
+              `Booking ECS Cluster: ${process.env.CLUSTER_NAME}`,
+              `Booking ECS Service: ${process.env.SERVICE_NAME}`,
+              `Booking Log Group: ${process.env.LOG_GROUP_NAME}`,
             ].join('\n');
             const { data: comments } = await github.rest.issues.listComments({
               owner, repo, issue_number, per_page: 100,

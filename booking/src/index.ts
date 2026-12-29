@@ -41,13 +41,23 @@ if (require.main === module) {
   }
 
   const server = createServer(handleRequest);
-  const shutdown = () => {
-    server.close(() => process.exit(0));
+  let shuttingDown = false;
+  const shutdown = (signal: NodeJS.Signals) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    console.log(JSON.stringify({ level: 'info', event: 'shutdown_started', signal, pid: process.pid }));
+    server.close(() => {
+      console.log(JSON.stringify({ level: 'info', event: 'shutdown_complete', signal, pid: process.pid }));
+      process.exit(0);
+    });
+    server.closeIdleConnections();
   };
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 
   server.listen(port, () => {
-    console.log(`booking service listening on port ${port}`);
+    console.log(JSON.stringify({ level: 'info', event: 'listening', port, pid: process.pid }));
   });
 }

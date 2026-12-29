@@ -3,7 +3,7 @@
 Cumulative TypeScript CDK reference repository for the **AWS from idea to infra** series. It currently contains two independently deployable applications sharing the same account guardrails, GitHub OIDC trust, and CDK bootstrap:
 
 1. **Private Assets** (complete through Day Twelve — AWS WAF): private asset uploads, owner-authorized downloads, Step Functions image analysis, EventBridge events, SNS fan-out, CloudWatch monitoring, and AWS WAF protection on CloudFront and a regional REST API.
-2. **Booking service — Containers** (in progress, through Day Fifteen — Amazon VPC): a containerized Node.js/TypeScript booking service under `booking/`, a private ECR repository (`lib/booking-ecr-stack.ts`), and a two-AZ VPC with isolated private subnets and scoped AWS service endpoints (`lib/booking-network-stack.ts`), deployed together via `bin/booking.ts` (with `bin/booking-ecr.ts` preserved for Day Fourteen standalone runs).
+2. **Booking service — Containers** (in progress, through Day Sixteen — Amazon ECS and AWS Fargate): a containerized Node.js/TypeScript booking service under `booking/`, a private ECR repository (`lib/booking-ecr-stack.ts`), a two-AZ VPC with isolated private subnets and scoped AWS service endpoints (`lib/booking-network-stack.ts`), and a private Fargate service with separated execution/task roles, non-blocking CloudWatch Logs, container health checks, and baseline alarms (`lib/booking-service-stack.ts`), deployed together via `bin/booking.ts` (with `bin/booking-ecr.ts` preserved for Day Fourteen standalone runs).
 
 Run CDK and test commands from this repository's root; run booking-service local commands from `booking/`. The CI/CD workflows run from this repository's root.
 
@@ -16,7 +16,7 @@ npm ci
 npm test
 ```
 
-Tests synthesize CDK templates (including both Private Assets regional layouts, `BookingEcrStack`, and `BookingNetworkStack`) and mock metadata operations. They do not deploy infrastructure, push container images, call Rekognition, or send notifications.
+Tests synthesize CDK templates (including both Private Assets regional layouts, `BookingEcrStack`, `BookingNetworkStack`, and `BookingServiceStack`) and mock metadata operations. They do not deploy infrastructure, push container images, call Rekognition, or send notifications.
 
 To build and run the booking service locally without Docker:
 
@@ -43,6 +43,7 @@ Terminal facts go through EventBridge to the audit log and the lifecycle SNS top
 
 - `lib/booking-ecr-stack.ts` provisions a private Amazon ECR repository (`booking-pr-<N>` for previews, `booking` for production) with immutable image tags, scan on push, and a 10-image lifecycle rule. Preview repositories set `emptyOnDelete: true` and `RemovalPolicy.DESTROY`; production retains the repository.
 - `lib/booking-network-stack.ts` provisions a two-AZ `10.0.0.0/16` VPC (`booking-pr-<N>` / `booking`) with two `/24` public subnets (`mapPublicIpOnLaunch: false`, Internet Gateway for future ALB), two `/24` private isolated subnets (zero NAT gateways, no `0.0.0.0/0` route), an S3 Gateway Endpoint scoped to `s3:GetObject` on the regional ECR Starport layer bucket, four PrivateLink Interface Endpoints (`ecr.api`, `ecr.dkr`, `logs`, `secretsmanager`) with Private DNS and account-scoped endpoint policies, a locked-down default security group, `TaskSecurityGroup`, and `EndpointSecurityGroup` (TCP 443 inbound only from `TaskSecurityGroup`).
+- `lib/booking-service-stack.ts` provisions an ECS cluster (`booking-pr-<N>` / `booking`), a CloudWatch log group (`/ecs/booking-pr-<N>` / `/ecs/booking`), separated `TaskExecutionRole` (scoped ECR pull + log group write) and empty `TaskRole`, a 0.25 vCPU / 512 MiB Linux `X86_64` Fargate task definition with `readonlyRootFilesystem: true`, `stopTimeout: 30s`, non-blocking `awslogs`, and a loopback `/health` container health check, a two-task private `FargateService` (`assignPublicIp: false`, `PRIVATE_ISOLATED`, `TaskSecurityGroup`, `VERSION1_4`, deployment circuit breaker with rollback, `enableExecuteCommand: false`), and baseline CloudWatch alarms (`ecs-unavailable`, `ecs-high-memory`).
 
 ## Existing CI/CD
 
@@ -62,7 +63,7 @@ PR close triggers independent teardown for both applications (`destroy` and `boo
 - **`private-assets` (`bin/preview.ts`)** operates on both stacks in dependency order:
   - `Stack-PR<number>-Edge`: CloudFront web ACL and WAF logs in `us-east-1`.
   - `Stack-PR<number>`: application, REST API stage, regional web ACL, and regional WAF logs in `AWS_REGION`.
-- **`booking` (`bin/booking.ts`)** operates on `BookingEcr-PR<number>` and `BookingNetwork-PR<number>` in `AWS_REGION`, builds `./booking`, pushes `$REPO_URI:$GITHUB_SHA` to ECR, and posts both `Booking ECR` and `Booking VPC` to the PR preview comment.
+- **`booking` (`bin/booking.ts`)** deploys `BookingEcr-PR<number>` and `BookingNetwork-PR<number>` in `AWS_REGION`, builds `./booking`, pushes `$REPO_URI:$GITHUB_SHA` to ECR, then deploys `BookingService-PR<number>` referencing that immutable `$GITHUB_SHA` tag and posts the ECR URI, image tag, VPC ID, ECS cluster/service names, and log group to the PR preview comment.
 
 CDK's cross-region references connect the edge ARN to the distribution through CloudFormation custom resources and establish deployment/deletion order. CDK marks this feature experimental; keep locked versions and test both regional layouts when upgrading. The Private Assets application stack must be removed before its edge stack. Keep the preview entrypoint unchanged when the teardown workflow synthesizes the assembly.
 
@@ -82,4 +83,4 @@ After CI/CD succeeds, verify both web ACL associations, normal `/hello`, CORS pr
 
 The Day Twelve version replaced the HTTP API with a regional REST API and changed handlers to `requestContext.authorizer.claims`. Existing saved assets, user pool, workflow, buckets, tables, and event contracts remain. The generated API base URL includes the `/preview` stage; hard-coded old URLs must be discarded.
 
-Closing a PR triggers CI/CD to remove both Private Assets preview stacks in dependency order and destroy `BookingEcr-PR<number>` and `BookingNetwork-PR<number>`. Production keeps asset data, WAF logs, and the `booking` ECR repository according to their retention policies. Neither teardown nor lifecycle policies reverse charges already incurred.
+Closing a PR triggers CI/CD to remove both Private Assets preview stacks in dependency order and destroy `BookingService-PR<number>`, `BookingNetwork-PR<number>`, and `BookingEcr-PR<number>` in reverse dependency order. Production keeps asset data, WAF logs, `/ecs/booking` logs, and the `booking` ECR repository according to their retention policies. Neither teardown nor lifecycle policies reverse charges already incurred.
